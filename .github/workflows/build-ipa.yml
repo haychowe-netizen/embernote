@@ -1,0 +1,413 @@
+name: Build Unsigned IPA from Extension
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Scaffold iOS WKWebView project for iPhone/iPad
+        run: |
+          set -euo pipefail
+          rm -rf build_src Payload build App-unsigned.ipa
+          mkdir -p build_src/EmberNote/Web build_src/EmberNote/Assets.xcassets/AppIcon.appiconset
+
+          unzip -q EmberNote-v3.2.9.zip -d build_src/ext_raw
+          if [ -d build_src/ext_raw/EmberNote ]; then
+            ditto build_src/ext_raw/EmberNote build_src/EmberNote/Web
+          else
+            ditto build_src/ext_raw build_src/EmberNote/Web
+          fi
+
+          # Auto-detect iOS web entry instead of assuming Chrome sidepanel.html
+          ENTRY_FILE="index.html"
+          for candidate in \
+            "build_src/EmberNote/Web/index.html" \
+            "build_src/EmberNote/Web/popup.html" \
+            "build_src/EmberNote/Web/sidepanel.html" \
+            "build_src/EmberNote/Web/options.html"; do
+            if [ -f "$candidate" ]; then
+              ENTRY_FILE="$(basename "$candidate")"
+              break
+            fi
+          done
+          if [ "$ENTRY_FILE" = "index.html" ] && [ ! -f "build_src/EmberNote/Web/index.html" ]; then
+            FIRST_HTML=$(find build_src/EmberNote/Web -maxdepth 2 -name "*.html" | head -n 1 || true)
+            if [ -n "$FIRST_HTML" ]; then
+              ENTRY_FILE="${FIRST_HTML#build_src/EmberNote/Web/}"
+            fi
+          fi
+          echo "Using iOS web entry: $ENTRY_FILE"
+
+          cat << 'EOF' > build_src/EmberNote/Web/ios-chrome-shim.js
+          (() => {
+            const ORIGIN = "app://localhost/";
+            const noop = () => {};
+            const mem = {};
+            const storageArea = {
+              get: (keys, cb) => {
+                let out = {};
+                if (Array.isArray(keys)) {
+                  keys.forEach((k) => { if (k in mem) out[k] = mem[k]; });
+                } else if (keys && typeof keys === "object") {
+                  out = Object.assign({}, keys);
+                  Object.keys(keys).forEach((k) => { if (k in mem) out[k] = mem[k]; });
+                } else if (typeof keys === "string") {
+                  if (keys in mem) out[keys] = mem[keys];
+                } else {
+                  out = Object.assign({}, mem);
+                }
+                if (typeof cb === "function") cb(out);
+                return Promise.resolve(out);
+              },
+              set: (items, cb) => {
+                Object.assign(mem, items || {});
+                if (typeof cb === "function") cb();
+                return Promise.resolve();
+              },
+              remove: (keys, cb) => {
+                const arr = Array.isArray(keys) ? keys : [keys];
+                arr.forEach((k) => delete mem[k]);
+                if (typeof cb === "function") cb();
+                return Promise.resolve();
+              },
+              clear: (cb) => {
+                Object.keys(mem).forEach((k) => delete mem[k]);
+                if (typeof cb === "function") cb();
+                return Promise.resolve();
+              }
+            };
+
+            const chromeObj = (window.chrome = window.chrome || {});
+            chromeObj.runtime = Object.assign(chromeObj.runtime || {}, {
+              id: "embernote-ios-shim",
+              getManifest: () => ({ name: "EmberNote", version: "3.2.9", manifest_version: 3 }),
+              getURL: (path = "") => ORIGIN + String(path).replace(/^\/+/, ""),
+              sendMessage: (msg, cb) => { if (typeof cb === "function") cb({}); return Promise.resolve({}); },
+              connect: () => ({
+                name: "ios-shim",
+                postMessage: noop,
+                disconnect: noop,
+                onMessage: { addListener: noop, removeListener: noop },
+                onDisconnect: { addListener: noop, removeListener: noop }
+              }),
+              onMessage: chromeObj.runtime?.onMessage || { addListener: noop, removeListener: noop },
+              onInstalled: chromeObj.runtime?.onInstalled || { addListener: noop, removeListener: noop },
+              lastError: null
+            });
+            chromeObj.storage = Object.assign(chromeObj.storage || {}, {
+              local: storageArea,
+              sync: storageArea,
+              session: storageArea,
+              onChanged: { addListener: noop, removeListener: noop }
+            });
+            chromeObj.tabs = chromeObj.tabs || {
+              query: (q, cb) => { if (typeof cb === "function") cb([]); return Promise.resolve([]); },
+              sendMessage: (id, msg, cb) => { if (typeof cb === "function") cb({}); return Promise.resolve({}); },
+              create: (opts, cb) => { if (typeof cb === "function") cb({}); return Promise.resolve({}); }
+            };
+            chromeObj.sidePanel = chromeObj.sidePanel || {
+              setOptions: () => Promise.resolve(),
+              setPanelBehavior: () => Promise.resolve(),
+              open: () => Promise.resolve()
+            };
+            chromeObj.action = chromeObj.action || {
+              setBadgeText: () => Promise.resolve(),
+              setBadgeBackgroundColor: () => Promise.resolve()
+            };
+            window.browser = window.browser || chromeObj;
+          })();
+          EOF
+
+          ICON_SRC=$(find build_src/EmberNote/Web -name "icon-128.png" -o -name "icon-48.png" | head -n 1 || true)
+          if [ -n "$ICON_SRC" ]; then
+            cp "$ICON_SRC" build_src/EmberNote/Assets.xcassets/AppIcon.appiconset/icon.png
+          fi
+          cat << 'EOF' > build_src/EmberNote/Assets.xcassets/Contents.json
+          { "info": { "version": 1, "author": "xcode" } }
+          EOF
+          cat << 'EOF' > build_src/EmberNote/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images": [
+              { "idiom": "universal", "platform": "ios", "filename": "icon.png", "scale": "1x" }
+            ],
+            "info": { "version": 1, "author": "xcode" }
+          }
+          EOF
+
+          cat << 'EOF' > build_src/EmberNote/EmberNoteApp.swift
+          import SwiftUI
+
+          @main
+          struct EmberNoteApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                  }
+              }
+          }
+          EOF
+
+          cat << EOF > build_src/EmberNote/ContentView.swift
+          import SwiftUI
+          import WebKit
+
+          struct ContentView: View {
+              var body: some View {
+                  ExtensionWebView()
+                      .ignoresSafeArea()
+              }
+          }
+
+          final class LocalWebSchemeHandler: NSObject, WKURLSchemeHandler {
+              private let webRoot: URL
+              private let entryFile: String
+
+              init(webRoot: URL, entryFile: String) {
+                  self.webRoot = webRoot.standardizedFileURL
+                  self.entryFile = entryFile
+              }
+
+              func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+                  guard let reqURL = urlSchemeTask.request.url else {
+                      urlSchemeTask.didFailWithError(URLError(.badURL))
+                      return
+                  }
+
+                  let rawPath = reqURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                  let relativePath = rawPath.isEmpty ? entryFile : rawPath
+                  var fileURL = webRoot.appendingPathComponent(relativePath).standardizedFileURL
+
+                  let rootPath = webRoot.path.hasSuffix("/") ? webRoot.path : webRoot.path + "/"
+                  if !fileURL.path.hasPrefix(rootPath) {
+                      fileURL = webRoot.appendingPathComponent(entryFile).standardizedFileURL
+                  }
+
+                  let data = (try? Data(contentsOf: fileURL)) ?? Data()
+                  let mime = Self.mimeType(for: fileURL.pathExtension)
+                  let resp = URLResponse(
+                      url: reqURL,
+                      mimeType: mime,
+                      expectedContentLength: data.count,
+                      textEncodingName: "utf-8"
+                  )
+                  urlSchemeTask.didReceive(resp)
+                  urlSchemeTask.didReceive(data)
+                  urlSchemeTask.didFinish()
+              }
+
+              func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+
+              private static func mimeType(for ext: String) -> String {
+                  switch ext.lowercased() {
+                  case "html": return "text/html"
+                  case "js", "mjs": return "application/javascript"
+                  case "css": return "text/css"
+                  case "json": return "application/json"
+                  case "wasm": return "application/wasm"
+                  case "svg": return "image/svg+xml"
+                  case "png": return "image/png"
+                  case "woff": return "font/woff"
+                  case "woff2": return "font/woff2"
+                  default: return "application/octet-stream"
+                  }
+              }
+          }
+
+          struct ExtensionWebView: UIViewRepresentable {
+              func makeUIView(context: Context) -> WKWebView {
+                  let config = WKWebViewConfiguration()
+                  config.preferences.javaScriptEnabled = true
+                  config.allowsInlineMediaPlayback = true
+
+                  let webRoot = Bundle.main.bundleURL.appendingPathComponent("Web")
+                  config.setURLSchemeHandler(
+                      LocalWebSchemeHandler(webRoot: webRoot, entryFile: "${ENTRY_FILE}"),
+                      forURLScheme: "app"
+                  )
+
+                  let shimURL = webRoot.appendingPathComponent("ios-chrome-shim.js")
+                  if let shimSource = try? String(contentsOf: shimURL, encoding: .utf8) {
+                      let userScript = WKUserScript(
+                          source: shimSource,
+                          injectionTime: .atDocumentStart,
+                          forMainFrameOnly: false
+                      )
+                      config.userContentController.addUserScript(userScript)
+                  }
+
+                  let webView = WKWebView(frame: .zero, configuration: config)
+                  webView.isOpaque = false
+                  webView.backgroundColor = .systemBackground
+                  if let url = URL(string: "app://localhost/${ENTRY_FILE}") {
+                      webView.load(URLRequest(url: url))
+                  }
+                  return webView
+              }
+
+              func updateUIView(_ uiView: WKWebView, context: Context) {}
+          }
+          EOF
+
+          cat << 'EOF' > build_src/EmberNote/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>EmberNote</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleName</key>
+            <string>EmberNote</string>
+            <key>CFBundleDisplayName</key>
+            <string>EmberNote</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.embernote.app</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>CFBundleShortVersionString</key>
+            <string>3.2.9</string>
+            <key>UISupportedInterfaceOrientations</key>
+            <array>
+              <string>UIInterfaceOrientationPortrait</string>
+            </array>
+            <key>UILaunchScreen</key>
+            <dict/>
+          </dict>
+          </plist>
+          EOF
+
+          python3 - << 'PY'
+          import pathlib, uuid
+
+          root = pathlib.Path("build_src")
+          proj_dir = root / "EmberNote.xcodeproj"
+          proj_dir.mkdir(parents=True, exist_ok=True)
+
+          def uid():
+              return uuid.uuid4().hex[:24].upper()
+
+          keys = [
+              "proj", "main_grp", "src_grp", "tgt", "build_cfg_list_proj",
+              "dbg_proj", "rel_proj", "build_cfg_list_tgt", "dbg_tgt", "rel_tgt",
+              "srcs_phase", "res_phase", "fwk_phase", "app_ref", "prod_grp",
+              "app_swift", "app_swift_ref", "content_swift", "content_swift_ref",
+              "assets", "assets_ref", "web", "web_ref"
+          ]
+          ids = {k: uid() for k in keys}
+
+          lines = [
+              "// !$*UTF8*$!",
+              "{",
+              "\tarchiveVersion = 1;",
+              "\tclasses = {};",
+              "\tobjectVersion = 56;",
+              "\tobjects = {",
+              "/* Begin PBXBuildFile section */",
+              f"\t\t{ids['app_swift']} /* EmberNoteApp.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {ids['app_swift_ref']}; }};",
+              f"\t\t{ids['content_swift']} /* ContentView.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {ids['content_swift_ref']}; }};",
+              f"\t\t{ids['assets']} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {ids['assets_ref']}; }};",
+              f"\t\t{ids['web']} /* Web in Resources */ = {{isa = PBXBuildFile; fileRef = {ids['web_ref']}; }};",
+              "/* End PBXBuildFile section */",
+              "/* Begin PBXFileReference section */",
+              f"\t\t{ids['app_ref']} /* EmberNote.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EmberNote.app; sourceTree = BUILT_PRODUCTS_DIR; }};",
+              f"\t\t{ids['app_swift_ref']} /* EmberNoteApp.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmberNoteApp.swift; sourceTree = \"<group>\"; }};",
+              f"\t\t{ids['content_swift_ref']} /* ContentView.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = \"<group>\"; }};",
+              f"\t\t{ids['assets_ref']} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = \"<group>\"; }};",
+              f"\t\t{ids['web_ref']} /* Web */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = \"<group>\"; }};",
+              "/* End PBXFileReference section */",
+              "/* Begin PBXFrameworksBuildPhase section */",
+              f"\t\t{ids['fwk_phase']} /* Frameworks */ = {{isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; }};",
+              "/* End PBXFrameworksBuildPhase section */",
+              "/* Begin PBXGroup section */",
+              f"\t\t{ids['main_grp']} = {{isa = PBXGroup; children = ({ids['src_grp']}, {ids['prod_grp']}); sourceTree = \"<group>\"; }};",
+              f"\t\t{ids['src_grp']} /* EmberNote */ = {{isa = PBXGroup; children = ({ids['app_swift_ref']}, {ids['content_swift_ref']}, {ids['assets_ref']}, {ids['web_ref']}); path = EmberNote; sourceTree = \"<group>\"; }};",
+              f"\t\t{ids['prod_grp']} /* Products */ = {{isa = PBXGroup; children = ({ids['app_ref']}); name = Products; sourceTree = \"<group>\"; }};",
+              "/* End PBXGroup section */",
+              "/* Begin PBXNativeTarget section */",
+              f"\t\t{ids['tgt']} /* EmberNote */ = {{isa = PBXNativeTarget; buildConfigurationList = {ids['build_cfg_list_tgt']}; buildPhases = ({ids['srcs_phase']}, {ids['res_phase']}, {ids['fwk_phase']}); buildRules = (); dependencies = (); name = EmberNote; productName = EmberNote; productReference = {ids['app_ref']}; productType = \"com.apple.product-type.application\"; }};",
+              "/* End PBXNativeTarget section */",
+              "/* Begin PBXProject section */",
+              f"\t\t{ids['proj']} /* Project object */ = {{isa = PBXProject; attributes = {{LastSwiftUpdateCheck = 2600;}}; buildConfigurationList = {ids['build_cfg_list_proj']}; compatibilityVersion = \"Xcode 14.0\"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = {ids['main_grp']}; productRefGroup = {ids['prod_grp']}; projectDirPath = \"\"; projectRoot = \"\"; targets = ({ids['tgt']}); }};",
+              "/* End PBXProject section */",
+              "/* Begin PBXResourcesBuildPhase section */",
+              f"\t\t{ids['res_phase']} /* Resources */ = {{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({ids['assets']}, {ids['web']}); runOnlyForDeploymentPostprocessing = 0; }};",
+              "/* End PBXResourcesBuildPhase section */",
+              "/* Begin PBXSourcesBuildPhase section */",
+              f"\t\t{ids['srcs_phase']} /* Sources */ = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({ids['app_swift']}, {ids['content_swift']}); runOnlyForDeploymentPostprocessing = 0; }};",
+              "/* End PBXSourcesBuildPhase section */",
+              "/* Begin XCBuildConfiguration section */",
+              f"\t\t{ids['dbg_proj']} /* Debug */ = {{isa = XCBuildConfiguration; buildSettings = {{IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;}}; name = Debug; }};",
+              f"\t\t{ids['rel_proj']} /* Release */ = {{isa = XCBuildConfiguration; buildSettings = {{IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;}}; name = Release; }};",
+              f"\t\t{ids['dbg_tgt']} /* Debug */ = {{isa = XCBuildConfiguration; buildSettings = {{ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = EmberNote/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = com.embernote.app; PRODUCT_NAME = \"$(TARGET_NAME)\"; TARGETED_DEVICE_FAMILY = \"1\";}}; name = Debug; }};",
+              f"\t\t{ids['rel_tgt']} /* Release */ = {{isa = XCBuildConfiguration; buildSettings = {{ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = EmberNote/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = com.embernote.app; PRODUCT_NAME = \"$(TARGET_NAME)\"; TARGETED_DEVICE_FAMILY = \"1\";}}; name = Release; }};",
+              "/* End XCBuildConfiguration section */",
+              "/* Begin XCConfigurationList section */",
+              f"\t\t{ids['build_cfg_list_proj']} = {{isa = XCConfigurationList; buildConfigurations = ({ids['dbg_proj']}, {ids['rel_proj']}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; }};",
+              f"\t\t{ids['build_cfg_list_tgt']} = {{isa = XCConfigurationList; buildConfigurations = ({ids['dbg_tgt']}, {ids['rel_tgt']}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; }};",
+              "/* End XCConfigurationList section */",
+              "};",
+              f"\trootObject = {ids['proj']};",
+              "}",
+          ]
+          (proj_dir / "project.pbxproj").write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Archive unsigned iOS app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project build_src/EmberNote.xcodeproj \
+            -scheme EmberNote \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/App.xcarchive \
+            archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA with Python Store layout
+        run: |
+          set -euo pipefail
+          rm -rf Payload App-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/App.xcarchive/Products/Applications/EmberNote.app Payload/
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" Payload/EmberNote.app/Info.plist
+          python3 - << 'PY'
+          import os, zipfile
+          with zipfile.ZipFile("App-unsigned.ipa", "w", compression=zipfile.ZIP_STORED) as zf:
+              for root, _, files in os.walk("Payload"):
+                  for name in files:
+                      p = os.path.join(root, name)
+                      zf.write(p, p)
+          PY
+          unzip -t App-unsigned.ipa
+          ls -lh App-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipa
+          path: App-unsigned.ipa
+          retention-days: 7
+
+      - name: Publish IPA to latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-ipa
+          name: Latest Unsigned IPA
+          files: App-unsigned.ipa
+          make_latest: false
