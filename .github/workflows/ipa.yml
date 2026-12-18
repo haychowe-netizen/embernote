@@ -1,0 +1,166 @@
+          python3 - << 'PY'
+          import pathlib, uuid
+
+          root = pathlib.Path("build_src")
+          proj_dir = root / "EmberNote.xcodeproj"
+          proj_dir.mkdir(parents=True, exist_ok=True)
+
+          def uid():
+              return uuid.uuid4().hex[:24].upper()
+
+          keys = [
+              "proj", "main_grp", "src_grp", "tgt", "build_cfg_list_proj",
+              "dbg_proj", "rel_proj", "build_cfg_list_tgt", "dbg_tgt", "rel_tgt",
+              "srcs_phase", "res_phase", "fwk_phase", "app_ref", "prod_grp",
+              "app_swift", "app_swift_ref", "content_swift", "content_swift_ref",
+              "assets", "assets_ref", "web", "web_ref"
+          ]
+          ids = {k: uid() for k in keys}
+
+          pbxproj = """// !$*UTF8*$!
+          {
+          \tarchiveVersion = 1;
+          \tclasses = {};
+          \tobjectVersion = 56;
+          \tobjects = {
+          /* Begin PBXBuildFile section */
+          \t\t__app_swift__ /* EmberNoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = __app_swift_ref__; };
+          \t\t__content_swift__ /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = __content_swift_ref__; };
+          \t\t__assets__ /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = __assets_ref__; };
+          \t\t__web__ /* Web in Resources */ = {isa = PBXBuildFile; fileRef = __web_ref__; };
+          /* End PBXBuildFile section */
+
+          /* Begin PBXFileReference section */
+          \t\t__app_ref__ /* EmberNote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EmberNote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+          \t\t__app_swift_ref__ /* EmberNoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmberNoteApp.swift; sourceTree = "<group>"; };
+          \t\t__content_swift_ref__ /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+          \t\t__assets_ref__ /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+          \t\t__web_ref__ /* Web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
+          /* End PBXFileReference section */
+
+          /* Begin PBXFrameworksBuildPhase section */
+          \t\t__fwk_phase__ /* Frameworks */ = {
+          \t\t\tisa = PBXFrameworksBuildPhase;
+          \t\t\tbuildActionMask = 2147483647;
+          \t\t\tfiles = ();
+          \t\t\trunOnlyForDeploymentPostprocessing = 0;
+          \t\t};
+          /* End PBXFrameworksBuildPhase section */
+
+          /* Begin PBXGroup section */
+          \t\t__main_grp__ = {
+          \t\t\tisa = PBXGroup;
+          \t\t\tchildren = (
+          \t\t\t\t__src_grp__ /* EmberNote */,
+          \t\t\t\t__prod_grp__ /* Products */,
+          \t\t\t);
+          \t\t\tsourceTree = "<group>";
+          \t\t};
+          \t\t__src_grp__ /* EmberNote */ = {
+          \t\t\tisa = PBXGroup;
+          \t\t\tchildren = (
+          \t\t\t\t__app_swift_ref__,
+          \t\t\t\t__content_swift_ref__,
+          \t\t\t\t__assets_ref__,
+          \t\t\t\t__web_ref__,
+          \t\t\t);
+          \t\t\tpath = EmberNote;
+          \t\t\tsourceTree = "<group>";
+          \t\t};
+          \t\t__prod_grp__ = {
+          \t\t\tisa = PBXGroup;
+          \t\t\tchildren = (
+          \t\t\t\t__app_ref__,
+          \t\t\t);
+          \t\t\tname = Products;
+          \t\t\tsourceTree = "<group>";
+          \t\t};
+          /* End PBXGroup section */
+
+          /* Begin PBXNativeTarget section */
+          \t\t__tgt__ /* EmberNote */ = {
+          \t\t\tisa = PBXNativeTarget;
+          \t\t\tbuildConfigurationList = __build_cfg_list_tgt__;
+          \t\t\tbuildPhases = (
+          \t\t\t\t__srcs_phase__ /* Sources */,
+          \t\t\t\t__res_phase__ /* Resources */,
+          \t\t\t\t__fwk_phase__ /* Frameworks */,
+          \t\t\t);
+          \t\t\tbuildRules = ();
+          \t\t\tdependencies = ();
+          \t\t\tname = EmberNote;
+          \t\t\tproductName = EmberNote;
+          \t\t\tproductReference = __app_ref__;
+          \t\t\tproductType = "com.apple.product-type.application";
+          \t\t};
+          /* End PBXNativeTarget section */
+
+          /* Begin PBXProject section */
+          \t\t__proj__ /* Project object */ = {
+          \t\t\tisa = PBXProject;
+          \t\t\tattributes = { LastSwiftUpdateCheck = 2600; };
+          \t\t\tbuildConfigurationList = __build_cfg_list_proj__;
+          \t\t\tcompatibilityVersion = "Xcode 14.0";
+          \t\t\tdevelopmentRegion = en;
+          \t\t\thasScannedForEncodings = 0;
+          \t\t\tknownRegions = (en, Base);
+          \t\t\tmainGroup = __main_grp__;
+          \t\t\tproductRefGroup = __prod_grp__;
+          \t\t\tprojectDirPath = "";
+          \t\t\tprojectRoot = "";
+          \t\t\ttargets = (
+          \t\t\t\t__tgt__ /* EmberNote */,
+          \t\t\t);
+          \t\t};
+          /* End PBXProject section */
+
+          /* Begin PBXResourcesBuildPhase section */
+          \t\t__res_phase__ /* Resources */ = {
+          \t\t\tisa = PBXResourcesBuildPhase;
+          \t\t\tbuildActionMask = 2147483647;
+          \t\t\tfiles = (
+          \t\t\t\t__assets__ /* Assets.xcassets in Resources */,
+          \t\t\t\t__web__ /* Web in Resources */,
+          \t\t\t);
+          \t\t\trunOnlyForDeploymentPostprocessing = 0;
+          \t\t};
+          /* End PBXResourcesBuildPhase section */
+
+          /* Begin PBXSourcesBuildPhase section */
+          \t\t__srcs_phase__ /* Sources */ = {
+          \t\t\tisa = PBXSourcesBuildPhase;
+          \t\t\tbuildActionMask = 2147483647;
+          \t\t\tfiles = (
+          \t\t\t\t__app_swift__ /* EmberNoteApp.swift in Sources */,
+          \t\t\t\t__content_swift__ /* ContentView.swift in Sources */,
+          \t\t\t);
+          \t\t\trunOnlyForDeploymentPostprocessing = 0;
+          \t\t};
+          /* End PBXSourcesBuildPhase section */
+
+          /* Begin XCBuildConfiguration section */
+          \t\t__dbg_proj__ /* Debug */ = {
+          \t\t\tisa = XCBuildConfiguration;
+          \t\t\tbuildSettings = {
+          \t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+          \t\t\t\tSDKROOT = iphoneos;
+          \t\t\t\tSWIFT_VERSION = 5.0;
+          \t\t\t};
+          \t\t\tname = Debug;
+          \t\t};
+          \t\t__rel_proj__ /* Release */ = {
+          \t\t\tisa = XCBuildConfiguration;
+          \t\t\tbuildSettings = {
+          \t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
+          \t\t\t\tSDKROOT = iphoneos;
+          \t\t\t\tSWIFT_VERSION = 5.0;
+          \t\t\t};
+          \t\t\tname = Release;
+          \t\t};
+          \t\t__dbg_tgt__ /* Debug */ = {
+          \t\t\tisa = XCBuildConfiguration;
+          \t\t\tbuildSettings = {
+          \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+          \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
+          \t\t\t\tINFOPLIST_FILE = EmberNote/Info.plist;
+          \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.embernote
